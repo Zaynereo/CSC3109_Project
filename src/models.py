@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torchvision.models as models
-from torchvision.models import ResNet18_Weights, MobileNet_V3_Small_Weights, DenseNet121_Weights
+from torchvision.models import ResNet18_Weights, MobileNet_V3_Small_Weights, Swin_T_Weights
 
 class CustomCNN(nn.Module):
     """Custom CNN from scratch with 3+ conv blocks, BatchNorm, MaxPool, Dropout, FC head"""
@@ -91,49 +91,63 @@ class MobileNetV3Model(nn.Module):
     def forward(self, x):
         return self.backbone(x)
 
-class DenseNet121Model(nn.Module):
-    """DenseNet121 with pretrained weights"""
+class SwinTinyModel(nn.Module):
+    """Swin Transformer (Tiny) with pretrained weights"""
     def __init__(self, num_classes=4):
-        super(DenseNet121Model, self).__init__()
-        self.backbone = models.densenet121(weights=DenseNet121_Weights.DEFAULT)
-        num_features = self.backbone.classifier.in_features
-        self.backbone.classifier = nn.Linear(num_features, num_classes)
-    
+        super(SwinTinyModel, self).__init__()
+        self.backbone = models.swin_t(weights=Swin_T_Weights.DEFAULT)
+        num_features = self.backbone.head.in_features
+        self.backbone.head = nn.Linear(num_features, num_classes)
+
     def forward(self, x):
         return self.backbone(x)
 
 class EnsembleModel(nn.Module):
-    """Ensemble of ResNet18 + MobileNetV3 + DenseNet121 averaging softmax outputs"""
+    """Stacking ensemble: frozen ResNet18 + MobileNetV3 + SwinTiny backbones feed a
+    small trainable meta-learner over their concatenated softmax outputs."""
     def __init__(self, num_classes=4):
         super(EnsembleModel, self).__init__()
         self.resnet18 = ResNet18Model(num_classes)
         self.mobilenetv3 = MobileNetV3Model(num_classes)
-        self.densenet121 = DenseNet121Model(num_classes)
+        self.swin_tiny = SwinTinyModel(num_classes)
         self.num_classes = num_classes
-    
+        self.meta_learner = nn.Sequential(
+            nn.Linear(num_classes * 3, 32),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(32, num_classes)
+        )
+
     def forward(self, x):
         with torch.no_grad():
             logits1 = self.resnet18(x)
             logits2 = self.mobilenetv3(x)
-            logits3 = self.densenet121(x)
-        
-        # Average softmax outputs
-        probs1 = torch.softmax(logits1, dim=1)
-        probs2 = torch.softmax(logits2, dim=1)
-        probs3 = torch.softmax(logits3, dim=1)
-        
-        avg_probs = (probs1 + probs2 + probs3) / 3.0
-        return torch.log(avg_probs + 1e-8)  # Return log probs for consistency
-    
-    def load_individual_checkpoints(self, resnet_path, mobilenet_path, densenet_path):
-        """Load pretrained checkpoints for individual models"""
+            logits3 = self.swin_tiny(x)
+            probs1 = torch.softmax(logits1, dim=1)
+            probs2 = torch.softmax(logits2, dim=1)
+            probs3 = torch.softmax(logits3, dim=1)
+
+        stacked = torch.cat([probs1, probs2, probs3], dim=1)
+        return self.meta_learner(stacked)
+
+    def train(self, mode=True):
+        """Keep the frozen backbones in eval mode even while the ensemble (i.e. the
+        meta-learner) is being trained, so their BatchNorm/Dropout stay fixed."""
+        super().train(mode)
+        self.resnet18.eval()
+        self.mobilenetv3.eval()
+        self.swin_tiny.eval()
+        return self
+
+    def load_individual_checkpoints(self, resnet_path, mobilenet_path, swin_path):
+        """Load pretrained checkpoints for individual backbones and freeze them"""
         self.resnet18.load_state_dict(torch.load(resnet_path, map_location='cpu'))
         self.mobilenetv3.load_state_dict(torch.load(mobilenet_path, map_location='cpu'))
-        self.densenet121.load_state_dict(torch.load(densenet_path, map_location='cpu'))
-        # Freeze individual models
+        self.swin_tiny.load_state_dict(torch.load(swin_path, map_location='cpu'))
+        # Freeze individual backbones; only the meta-learner remains trainable
         for param in self.resnet18.parameters():
             param.requires_grad = False
         for param in self.mobilenetv3.parameters():
             param.requires_grad = False
-        for param in self.densenet121.parameters():
+        for param in self.swin_tiny.parameters():
             param.requires_grad = False

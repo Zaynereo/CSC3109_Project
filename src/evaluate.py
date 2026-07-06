@@ -7,7 +7,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from dataset import get_dataloaders
-from models import CustomCNN, ResNet18Model, MobileNetV3Model, DenseNet121Model, EnsembleModel
+from models import CustomCNN, ResNet18Model, MobileNetV3Model, SwinTinyModel, EnsembleModel
 from utils import set_seed, get_device, plot_confusion_matrix
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 
@@ -33,7 +33,7 @@ def evaluate_model(model, dataloader, device):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model', type=str, required=True,
-                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'densenet121', 'ensemble'])
+                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'swin_tiny', 'ensemble'])
     parser.add_argument('--batch_size', type=int, default=32)
     parser.add_argument('--num_workers', type=int, default=4)
     args = parser.parse_args()
@@ -54,10 +54,10 @@ def main():
         model = MobileNetV3Model(num_classes=NUM_CLASSES)
         use_custom_transforms = False
         model_name = "mobilenetv3"
-    elif args.model == 'densenet121':
-        model = DenseNet121Model(num_classes=NUM_CLASSES)
+    elif args.model == 'swin_tiny':
+        model = SwinTinyModel(num_classes=NUM_CLASSES)
         use_custom_transforms = False
-        model_name = "densenet121"
+        model_name = "swin_tiny"
     elif args.model == 'ensemble':
         model = EnsembleModel(num_classes=NUM_CLASSES)
         use_custom_transforms = False
@@ -66,7 +66,7 @@ def main():
         model.load_individual_checkpoints(
             'model/resnet18_best.pt',
             'model/mobilenetv3_best.pt',
-            'model/densenet121_best.pt'
+            'model/swin_tiny_best.pt'
         )
     
     # Load checkpoint

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import argparse
 
-from models import CustomCNN, ResNet18Model, MobileNetV3Model, DenseNet121Model, EnsembleModel
+from models import CustomCNN, ResNet18Model, MobileNetV3Model, SwinTinyModel, EnsembleModel
 from utils import get_device
 
 CLASSES = ["baseball_field", "basketball_court", "football_field", "tennis_court"]
@@ -19,14 +19,14 @@ def load_model(model_name, checkpoint_path, device):
         model = ResNet18Model(num_classes=NUM_CLASSES)
     elif model_name == 'mobilenetv3':
         model = MobileNetV3Model(num_classes=NUM_CLASSES)
-    elif model_name == 'densenet121':
-        model = DenseNet121Model(num_classes=NUM_CLASSES)
+    elif model_name == 'swin_tiny':
+        model = SwinTinyModel(num_classes=NUM_CLASSES)
     elif model_name == 'ensemble':
         model = EnsembleModel(num_classes=NUM_CLASSES)
         model.load_individual_checkpoints(
             'model/resnet18_best.pt',
             'model/mobilenetv3_best.pt',
-            'model/densenet121_best.pt'
+            'model/swin_tiny_best.pt'
         )
     else:
         raise ValueError(f"Unknown model: {model_name}")
@@ -83,7 +83,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--image', type=str, required=True, help='Path to image file')
     parser.add_argument('--model', type=str, default='resnet18',
-                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'densenet121', 'ensemble'])
+                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'swin_tiny', 'ensemble'])
     parser.add_argument('--checkpoint', type=str, default=None, help='Path to checkpoint (default: model/<model>_best.pt)')
     args = parser.parse_args()
     

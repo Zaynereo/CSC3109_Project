@@ -9,7 +9,7 @@ from tqdm import tqdm
 import sys
 
 from dataset import get_dataloaders
-from models import CustomCNN, ResNet18Model, MobileNetV3Model, DenseNet121Model, EnsembleModel
+from models import CustomCNN, ResNet18Model, MobileNetV3Model, SwinTinyModel, EnsembleModel
 from utils import set_seed, get_device, save_figure, plot_training_curves
 
 CLASSES = ["baseball_field", "basketball_court", "football_field", "tennis_court"]
@@ -72,8 +72,8 @@ def compute_macro_f1(all_labels, all_preds):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model', type=str, required=True, 
-                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'densenet121', 'ensemble'])
+    parser.add_argument('--model', type=str, required=True,
+                        choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'swin_tiny', 'ensemble'])
     parser.add_argument('--epochs', type=int, default=50)
     parser.add_argument('--batch_size', type=int, default=32)
     parser.add_argument('--lr', type=float, default=0.001)
@@ -96,19 +96,20 @@ def main():
         model = MobileNetV3Model(num_classes=NUM_CLASSES)
         use_custom_transforms = False
         model_name = "mobilenetv3"
-    elif args.model == 'densenet121':
-        model = DenseNet121Model(num_classes=NUM_CLASSES)
+    elif args.model == 'swin_tiny':
+        model = SwinTinyModel(num_classes=NUM_CLASSES)
         use_custom_transforms = False
-        model_name = "densenet121"
+        model_name = "swin_tiny"
     elif args.model == 'ensemble':
         model = EnsembleModel(num_classes=NUM_CLASSES)
         use_custom_transforms = False
         model_name = "ensemble"
-        # Load individual checkpoints
+        # Load and freeze individual backbone checkpoints; only the
+        # meta-learner on top of them is trainable
         model.load_individual_checkpoints(
             'model/resnet18_best.pt',
             'model/mobilenetv3_best.pt',
-            'model/densenet121_best.pt'
+            'model/swin_tiny_best.pt'
         )
     
     model = model.to(device)
@@ -121,9 +122,15 @@ def main():
     )
     
     criterion = nn.CrossEntropyLoss()
-    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+
+    # For the ensemble, only the meta-learner's parameters require grad (the
+    # three backbones are frozen in load_individual_checkpoints); filtering
+    # here keeps the optimizer scoped to what's actually trainable for every
+    # model, not just the ensemble.
+    trainable_params = filter(lambda p: p.requires_grad, model.parameters())
+    optimizer = optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.01)
     scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs)
-    
+
     # Training loop
     best_macro_f1 = 0.0
     patience_counter = 0
