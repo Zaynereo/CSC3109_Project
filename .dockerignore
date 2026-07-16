@@ -1,0 +1,14 @@
+# Keep the build context (and image) small: only src/, app/, model/ are needed.
+data/
+notebooks/
+report/
+.git/
+.venv/
+__pycache__/
+**/__pycache__/
+*.zip
+*.pdf
+*.docx
+~$*
+.DS_Store
+CSC3109_Project.zip

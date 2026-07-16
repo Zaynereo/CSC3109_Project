@@ -66,25 +66,34 @@ class CustomCNN(nn.Module):
 
 class ResNet18Model(nn.Module):
     """ResNet18 with pretrained weights"""
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=4, pretrained=True):
         super(ResNet18Model, self).__init__()
-        self.backbone = models.resnet18(weights=ResNet18_Weights.DEFAULT)
+        # pretrained=False skips the ImageNet download (used at inference time,
+        # where our own checkpoint is loaded straight after construction).
+        weights = ResNet18_Weights.DEFAULT if pretrained else None
+        self.backbone = models.resnet18(weights=weights)
         num_features = self.backbone.fc.in_features
-        self.backbone.fc = nn.Linear(num_features, num_classes)
+        # Dropout before the fresh head regularises the small (2240-image)
+        # training set so the newly initialised classifier can't memorise it.
+        self.backbone.fc = nn.Sequential(
+            nn.Dropout(0.3),
+            nn.Linear(num_features, num_classes)
+        )
     
     def forward(self, x):
         return self.backbone(x)
 
 class MobileNetV3Model(nn.Module):
     """MobileNetV3-Small with pretrained weights"""
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=4, pretrained=True):
         super(MobileNetV3Model, self).__init__()
-        self.backbone = models.mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.DEFAULT)
+        weights = MobileNet_V3_Small_Weights.DEFAULT if pretrained else None
+        self.backbone = models.mobilenet_v3_small(weights=weights)
         num_features = self.backbone.classifier[0].in_features
         self.backbone.classifier = nn.Sequential(
             nn.Linear(num_features, 1024),
             nn.Hardswish(),
-            nn.Dropout(0.2),
+            nn.Dropout(0.3),
             nn.Linear(1024, num_classes)
         )
     
@@ -93,11 +102,16 @@ class MobileNetV3Model(nn.Module):
 
 class SwinTinyModel(nn.Module):
     """Swin Transformer (Tiny) with pretrained weights"""
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=4, pretrained=True):
         super(SwinTinyModel, self).__init__()
-        self.backbone = models.swin_t(weights=Swin_T_Weights.DEFAULT)
+        weights = Swin_T_Weights.DEFAULT if pretrained else None
+        self.backbone = models.swin_t(weights=weights)
         num_features = self.backbone.head.in_features
-        self.backbone.head = nn.Linear(num_features, num_classes)
+        # Dropout before the fresh head regularises the small training set.
+        self.backbone.head = nn.Sequential(
+            nn.Dropout(0.3),
+            nn.Linear(num_features, num_classes)
+        )
 
     def forward(self, x):
         return self.backbone(x)
@@ -105,11 +119,11 @@ class SwinTinyModel(nn.Module):
 class EnsembleModel(nn.Module):
     """Stacking ensemble: frozen ResNet18 + MobileNetV3 + SwinTiny backbones feed a
     small trainable meta-learner over their concatenated softmax outputs."""
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=4, pretrained=True):
         super(EnsembleModel, self).__init__()
-        self.resnet18 = ResNet18Model(num_classes)
-        self.mobilenetv3 = MobileNetV3Model(num_classes)
-        self.swin_tiny = SwinTinyModel(num_classes)
+        self.resnet18 = ResNet18Model(num_classes, pretrained=pretrained)
+        self.mobilenetv3 = MobileNetV3Model(num_classes, pretrained=pretrained)
+        self.swin_tiny = SwinTinyModel(num_classes, pretrained=pretrained)
         self.num_classes = num_classes
         self.meta_learner = nn.Sequential(
             nn.Linear(num_classes * 3, 32),

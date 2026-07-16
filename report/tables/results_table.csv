@@ -1,0 +1,6 @@
+Model,Input Size,Augmentation,Epochs,LR,Accuracy,Macro Precision,Macro Recall,Macro F1
+Custom Cnn,256×256,Yes,,,94.25,94.31,94.25,94.15
+Resnet18,224×224,Yes,,,99.5,99.51,99.5,99.5
+Mobilenetv3,224×224,Yes,,,98.75,98.75,98.75,98.75
+Swin Tiny,224×224,Yes,,,99.5,99.5,99.5,99.5
+Ensemble,224×224,Yes,N/A,N/A,99.50,99.51,99.50,99.50

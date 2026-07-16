@@ -9,7 +9,7 @@ import torch.optim as optim
 from dataset import get_dataloaders
 from models import CustomCNN, ResNet18Model, MobileNetV3Model, SwinTinyModel
 from utils import set_seed, get_device
-from train import train_epoch, validate, compute_macro_f1
+from train import train_epoch, validate, compute_macro_f1, build_optimizer
 
 NUM_CLASSES = 4
 SEED = 42
@@ -32,8 +32,9 @@ def run_config(model_name, lr, batch_size, epochs, num_workers, device):
         use_custom_transforms=use_custom_transforms
     )
 
-    criterion = nn.CrossEntropyLoss()
-    optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    # Mirror the real training regime so the sweep is representative.
+    criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+    optimizer = build_optimizer(model, model_name, base_lr=lr, weight_decay=0.01)
 
     best_macro_f1 = 0.0
     for _ in range(epochs):

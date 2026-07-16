@@ -9,7 +9,10 @@ from tqdm import tqdm
 from dataset import get_dataloaders
 from models import CustomCNN, ResNet18Model, MobileNetV3Model, SwinTinyModel, EnsembleModel
 from utils import set_seed, get_device, plot_confusion_matrix
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score, f1_score,
+    precision_recall_fscore_support,
+)
 
 CLASSES = ["baseball_field", "basketball_court", "football_field", "tennis_court"]
 NUM_CLASSES = 4
@@ -103,6 +106,33 @@ def main():
     print(f"Macro F1: {macro_f1:.2f}%")
     print(f"{'='*60}\n")
     
+    # Per-class precision / recall / F1 (support = #images per class).
+    # This is the fine-grained view the confusion matrix hints at, and shows
+    # exactly which of the 4 confusable classes is hardest.
+    per_class_p, per_class_r, per_class_f1, support = precision_recall_fscore_support(
+        all_labels, all_preds, labels=list(range(NUM_CLASSES)), zero_division=0
+    )
+    print("Per-class metrics:")
+    print(f"{'Class':<18}{'Precision':>11}{'Recall':>9}{'F1':>9}{'Support':>9}")
+    per_class_rows = []
+    for i, cls in enumerate(CLASSES):
+        print(f"{cls:<18}{per_class_p[i]*100:>10.2f}%{per_class_r[i]*100:>8.2f}%"
+              f"{per_class_f1[i]*100:>8.2f}%{support[i]:>9}")
+        per_class_rows.append({
+            'Class': cls,
+            'Precision': f"{per_class_p[i]*100:.2f}",
+            'Recall': f"{per_class_r[i]*100:.2f}",
+            'F1': f"{per_class_f1[i]*100:.2f}",
+            'Support': int(support[i]),
+        })
+    print(f"{'='*60}\n")
+
+    # Save per-class report (one CSV per model).
+    per_class_path = Path(f"report/tables/{model_name}_per_class_metrics.csv")
+    per_class_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(per_class_rows).to_csv(per_class_path, index=False)
+    print(f"Per-class metrics saved to {per_class_path}")
+
     # Save confusion matrix
     plot_confusion_matrix(
         all_labels, all_preds, CLASSES,

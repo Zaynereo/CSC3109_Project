@@ -29,6 +29,9 @@ def train_epoch(model, dataloader, criterion, optimizer, device):
         outputs = model(images)
         loss = criterion(outputs, labels)
         loss.backward()
+        # Clip gradients to stabilise training (important for the Swin
+        # transformer, whose gradients can spike early in fine-tuning).
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
         
         running_loss += loss.item()
@@ -70,16 +73,60 @@ def compute_macro_f1(all_labels, all_preds):
     from sklearn.metrics import f1_score
     return f1_score(all_labels, all_preds, average='macro')
 
+def build_optimizer(model, model_name, base_lr, weight_decay=0.01):
+    """Build an AdamW optimizer with discriminative learning rates.
+
+    Pretrained backbones are fine-tuned at 1/10th of the base LR while the
+    freshly initialised classifier head trains at the full base LR. This keeps
+    the ImageNet features from being washed out (the main cause of the noisy,
+    overfit validation loss at a flat 1e-3 LR) while still letting the new head
+    learn quickly.
+    """
+    if model_name == 'custom_cnn':
+        # Trained from scratch: one LR for the whole network.
+        return optim.AdamW(model.parameters(), lr=base_lr, weight_decay=weight_decay)
+
+    if model_name == 'ensemble':
+        # Only the meta-learner is trainable; the backbones are frozen.
+        trainable = filter(lambda p: p.requires_grad, model.parameters())
+        return optim.AdamW(trainable, lr=base_lr, weight_decay=weight_decay)
+
+    # Select the head module lazily — accessing e.g. model.backbone.classifier
+    # on a ResNet (which has .fc instead) would raise AttributeError.
+    head_attr = {
+        'resnet18': 'fc',
+        'mobilenetv3': 'classifier',
+        'swin_tiny': 'head',
+    }[model_name]
+    head = getattr(model.backbone, head_attr)
+
+    head_ids = {id(p) for p in head.parameters()}
+    head_params = [p for p in model.parameters() if id(p) in head_ids]
+    backbone_params = [p for p in model.parameters() if id(p) not in head_ids]
+
+    return optim.AdamW([
+        {'params': backbone_params, 'lr': base_lr * 0.1},
+        {'params': head_params, 'lr': base_lr},
+    ], lr=base_lr, weight_decay=weight_decay)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model', type=str, required=True,
                         choices=['custom_cnn', 'resnet18', 'mobilenetv3', 'swin_tiny', 'ensemble'])
     parser.add_argument('--epochs', type=int, default=50)
     parser.add_argument('--batch_size', type=int, default=32)
-    parser.add_argument('--lr', type=float, default=0.001)
+    parser.add_argument('--lr', type=float, default=None,
+                        help="Base learning rate. If unset, a sensible per-model "
+                             "default is used (1e-3 from-scratch, 3e-4 fine-tuning).")
     parser.add_argument('--num_workers', type=int, default=4)
     args = parser.parse_args()
-    
+
+    # Pretrained backbones need a lower base LR than a network trained from
+    # scratch; a flat 1e-3 over-fits and destabilises the fine-tuned models.
+    if args.lr is None:
+        args.lr = 1e-3 if args.model in ('custom_cnn', 'ensemble') else 3e-4
+
     set_seed(SEED)
     device = get_device()
     
@@ -121,20 +168,21 @@ def main():
         use_custom_transforms=use_custom_transforms
     )
     
-    criterion = nn.CrossEntropyLoss()
+    # Label smoothing discourages over-confident logits, which lowers the
+    # validation loss and improves generalisation on confusable classes.
+    criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
 
-    # For the ensemble, only the meta-learner's parameters require grad (the
-    # three backbones are frozen in load_individual_checkpoints); filtering
-    # here keeps the optimizer scoped to what's actually trainable for every
-    # model, not just the ensemble.
-    trainable_params = filter(lambda p: p.requires_grad, model.parameters())
-    optimizer = optim.AdamW(trainable_params, lr=args.lr, weight_decay=0.01)
+    # Discriminative LR (backbone vs head) for transfer models; a single LR for
+    # custom_cnn/ensemble. The builder also scopes the optimizer to trainable
+    # params only, so the ensemble's frozen backbones are excluded.
+    optimizer = build_optimizer(model, model_name, base_lr=args.lr, weight_decay=0.01)
     scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs)
 
     # Training loop
     best_macro_f1 = 0.0
     patience_counter = 0
-    patience = 10
+    patience = 8
+    min_delta = 1e-4  # ignore tiny, noise-level "improvements"
     
     train_losses = []
     val_losses = []
@@ -162,7 +210,7 @@ def main():
         print(f"Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.2f}%, Macro F1: {macro_f1:.4f}")
         
         # Early stopping based on macro F1
-        if macro_f1 > best_macro_f1:
+        if macro_f1 > best_macro_f1 + min_delta:
             best_macro_f1 = macro_f1
             patience_counter = 0
             # Save best checkpoint

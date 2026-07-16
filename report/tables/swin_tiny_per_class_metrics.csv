@@ -1,0 +1,5 @@
+Class,Precision,Recall,F1,Support
+baseball_field,100.00,100.00,100.00,100
+basketball_court,99.00,99.00,99.00,100
+football_field,100.00,100.00,100.00,100
+tennis_court,99.00,99.00,99.00,100
